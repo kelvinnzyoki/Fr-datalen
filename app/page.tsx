@@ -34,32 +34,43 @@ export default function Home() {
     setError("");
   }
 
-  function send() {
+  async function api(path: string, body: object) {
+    const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}${path}`, {
+      method: "POST",
+      headers: { "x-api-key": key.trim(), "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? `Server error ${res.status}. Try a shorter clip.`);
+    return data;
+  }
+
+  function put(url: string, f: File) {
+    return new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", url);
+      xhr.upload.onprogress = (e) => setProgress(Math.round((e.loaded / e.total) * 100));
+      xhr.onload = () => (xhr.status === 200 ? resolve() : reject(new Error(`Upload failed (${xhr.status}).`)));
+      xhr.onerror = () => reject(new Error("Upload failed. Check the bucket's CORS policy."));
+      xhr.send(f);
+    });
+  }
+
+  async function send() {
     if (!file) return;
     setError("");
     setRows(null);
     setProgress(0);
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/extract`);
-    xhr.setRequestHeader("x-api-key", key.trim());
-    xhr.upload.onprogress = (e) => setProgress(Math.round((e.loaded / e.total) * 100));
-    xhr.onerror = () => {
+    try {
+      const upload = await api("/api/uploads", { name: file.name, size: file.size });
+      await put(upload.url, file);
+      setProgress(100);
+      setRows((await api("/api/extract", { key: upload.key })).records);
+    } catch (e) {
+      setError(e instanceof TypeError ? "Couldn't reach the server. Check the backend URL and FRONTEND_URL." : (e as Error).message);
+    } finally {
       setProgress(null);
-      setError("Couldn't reach the server. Check the backend URL and FRONTEND_URL, or try a shorter clip.");
-    };
-    xhr.onload = () => {
-      setProgress(null);
-      try {
-        const body = JSON.parse(xhr.responseText);
-        if (xhr.status === 200) setRows(body.records);
-        else setError(body.error);
-      } catch {
-        setError(`Server error ${xhr.status}. Try a shorter clip.`);
-      }
-    };
-    const form = new FormData();
-    form.append("file", file);
-    xhr.send(form);
+    }
   }
 
   function rename(index: number, name: string) {
